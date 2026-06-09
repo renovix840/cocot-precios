@@ -179,6 +179,9 @@ export interface PrecioVigente extends ArticuloPrecio {
   iva_incluido: boolean;
   factor_iva: number;
   tiene_precio_especial: boolean;
+  // Campos opcionales para búsqueda histórica
+  lista_estado?: string;       // 'vigente' | 'historica' | 'anulada'
+  es_historico?: boolean;      // true si viene de lista historica
 }
 
 export interface ArticuloDetalle extends PrecioVigente {

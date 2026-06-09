@@ -48,17 +48,25 @@ function TablaResultados({ resultados, query, activaId, exactosIds, onSelecciona
         </thead>
         <tbody>
           {resultados.map((item) => {
-            const esActiva = item.id === activaId;
-            const esExacta = exactosIds.has(item.id);
+            const esActiva    = item.id === activaId;
+            const esExacta    = exactosIds.has(item.id);
+            const esHistorico = !!item.es_historico;
             return (
               <tr
                 key={item.id}
-                style={{ ...t.tr, ...(esActiva ? t.trActiva : {}), ...(esExacta ? t.trExacta : {}), cursor: 'pointer' }}
+                style={{
+                  ...t.tr,
+                  ...(esActiva    ? t.trActiva   : {}),
+                  ...(esExacta && !esHistorico ? t.trExacta : {}),
+                  ...(esHistorico ? t.trHistorico : {}),
+                  cursor: 'pointer',
+                }}
                 onClick={() => onSeleccionar(item)}
               >
                 <td style={t.td}>
                   <code style={t.cod}>{item.codigo_original}</code>
-                  {esExacta && <span style={t.tagExacto}>exacto</span>}
+                  {esExacta    && !esHistorico && <span style={t.tagExacto}>exacto</span>}
+                  {esHistorico && <span style={t.tagHistorico}>no vigente</span>}
                 </td>
                 <td style={t.td}>
                   <Hl texto={item.descripcion} query={query} />
@@ -67,11 +75,13 @@ function TablaResultados({ resultados, query, activaId, exactosIds, onSelecciona
                 <td style={{ ...t.td, ...t.dim }}>{item.rubro ?? '—'}</td>
                 <td style={{ ...t.td, ...t.dim }}>{item.color ?? '—'}</td>
                 <td style={{ ...t.td, ...t.dim }}>{item.talle ?? '—'}</td>
-                <td style={{ ...t.td }}>
-                  <div style={{ fontSize: '12px', fontWeight: 500, color: '#333' }}>{item.lista_nombre}</div>
-                  <div style={{ fontSize: '11px', color: '#999' }}>{item.fecha_vigencia}</div>
+                <td style={t.td}>
+                  <div style={{ fontSize: '12px', fontWeight: 500, color: esHistorico ? '#999' : '#333' }}>
+                    {item.lista_nombre}
+                  </div>
+                  <div style={{ fontSize: '11px', color: '#bbb' }}>{item.fecha_vigencia}</div>
                 </td>
-                <td style={{ ...t.td, textAlign: 'right', fontFamily: 'monospace', fontWeight: 500 }}>
+                <td style={{ ...t.td, textAlign: 'right', fontFamily: 'monospace', fontWeight: 500, color: esHistorico ? '#aaa' : '#333' }}>
                   {item.precio_unidad != null ? formatearPrecio(item.precio_unidad) : '—'}
                 </td>
               </tr>
@@ -281,7 +291,10 @@ function Simulador({ params, onChange, onReset, modificado }: {
 export function ConsultaRapida() {
   const {
     query, setQuery, rubro, setRubro,
-    busquedaParcial, setBusquedaParcial, queryEsCodigo,
+    busquedaParcial, setBusquedaParcial,
+    incluirNoVigentes, setIncluirNoVigentes,
+    sinResultadoVigente,
+    queryEsCodigo,
     resultados, seleccionado, configBD,
     simParams, setSimParams, simModificado, resetearSimulacion,
     cargando, error, seleccionar, limpiar,
@@ -323,6 +336,22 @@ export function ConsultaRapida() {
         </label>
       )}
 
+      <label style={s.checkRow}>
+        <input type="checkbox" checked={incluirNoVigentes}
+          onChange={(e) => setIncluirNoVigentes(e.target.checked)} style={{ marginRight: '6px' }} />
+        Incluir artículos no vigentes / históricos
+        <span style={s.checkHint}>— mallas, temporada anterior, discontinuados, stock remanente</span>
+      </label>
+
+      {/* Aviso: código existe solo en historial y checkbox desactivado */}
+      {sinResultadoVigente && !incluirNoVigentes && (
+        <div style={s.warnNoVigente}>
+          <strong>Sin resultado vigente.</strong>
+          {' '}Este código no figura en ninguna lista vigente actual.
+          Activá <em>"Incluir artículos no vigentes"</em> para buscar en listas anteriores.
+        </div>
+      )}
+
       {simParams && (
         <Simulador params={simParams} onChange={setSimParams}
           onReset={resetearSimulacion} modificado={simModificado} />
@@ -345,6 +374,9 @@ export function ConsultaRapida() {
             {exactosIds.size > 0 && queryEsCodigo && (
               <span style={s.badgeExacto}>{exactosIds.size} exacto{exactosIds.size > 1 ? 's' : ''}</span>
             )}
+            {exactosIds.size > 1 && (
+              <span style={s.badgeDup}>⚠ Artículo duplicado en listas vigentes</span>
+            )}
             {hayPanel && <span style={s.hintCambio}>Hacé clic en otra fila para cambiar la selección</span>}
           </div>
           <TablaResultados resultados={resultados} query={query}
@@ -356,6 +388,31 @@ export function ConsultaRapida() {
       {/* ── PANEL DE DETALLE ── */}
       {hayPanel && (
         <div style={s.panel}>
+          {/* Alerta: artículo no vigente */}
+          {articulo?.es_historico && (
+            <div style={s.alertaNoVigente}>
+              <strong>⚠ Este artículo no figura en la última lista vigente.</strong>
+              <div style={{ marginTop: '4px', fontSize: '12px', lineHeight: 1.5 }}>
+                Puede corresponder a mallas, temporada anterior, discontinuado o stock remanente.
+                Verificar disponibilidad antes de vender.
+                <br/>
+                <span style={{ color: '#7a5800' }}>
+                  Última lista donde apareció: <strong>{articulo.lista_nombre}</strong> — {articulo.fecha_vigencia}
+                </span>
+              </div>
+            </div>
+          )}
+          {/* Etiqueta corregido manualmente */}
+          {(articulo as PrecioVigente & { fue_corregido?: boolean; fecha_correccion?: string }).fue_corregido && (
+            <div style={s.corrBox}>
+              ✏️ Precio corregido manualmente
+              {(articulo as PrecioVigente & { fecha_correccion?: string }).fecha_correccion && (
+                <span style={{ marginLeft: '8px', fontWeight: 400, fontSize: '12px' }}>
+                  — {new Date((articulo as PrecioVigente & { fecha_correccion?: string }).fecha_correccion!).toLocaleDateString('es-AR')}
+                </span>
+              )}
+            </div>
+          )}
           {/* B — Fila de 3 cuadros */}
           <div style={s.fila3}>
             <CuadrosCostos precios={precios!} params={simParams} />
@@ -388,7 +445,11 @@ const s = {
   codEx:      { background: '#f0f0f0', padding: '1px 6px', borderRadius: '3px', fontFamily: 'monospace', fontSize: '13px' } as React.CSSProperties,
   countRow:   { display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12px', color: '#888', marginBottom: '6px' } as React.CSSProperties,
   badgeExacto:{ background: '#bbf7d0', color: '#166534', padding: '1px 8px', borderRadius: '10px', fontSize: '11px', fontWeight: 700 } as React.CSSProperties,
+  badgeDup:   { background: '#fff3cd', color: '#856404', padding: '1px 8px', borderRadius: '10px', fontSize: '11px', fontWeight: 700 } as React.CSSProperties,
   hintCambio: { fontSize: '11px', color: '#bbb', fontStyle: 'italic' } as React.CSSProperties,
+  corrBox:    { background: '#fff8e1', border: '1px solid #ffe082', borderRadius: '6px', padding: '7px 14px', fontSize: '13px', fontWeight: 600, color: '#856404' } as React.CSSProperties,
+  warnNoVigente:   { background: '#f3e8ff', border: '1px solid #d8b4fe', borderRadius: '6px', padding: '10px 14px', fontSize: '13px', color: '#6b21a8', marginBottom: '8px' } as React.CSSProperties,
+  alertaNoVigente: { background: '#fff7ed', border: '1px solid #fdba74', borderRadius: '8px', padding: '12px 16px', fontSize: '13px', color: '#9a3412' } as React.CSSProperties,
   panel:      { display: 'flex', flexDirection: 'column' as const, gap: '12px' },
   fila3:      { display: 'grid', gridTemplateColumns: '1fr 1.5fr 1.3fr', gap: '12px', alignItems: 'start' } as React.CSSProperties,
 };
@@ -400,10 +461,12 @@ const t = {
   tr:         { borderBottom: '1px solid #f0f0f0' } as React.CSSProperties,
   trActiva:   { background: '#dbeafe' } as React.CSSProperties,
   trExacta:   { background: '#f0fff4' } as React.CSSProperties,
+  trHistorico:{ background: '#fafafa', opacity: 0.85 } as React.CSSProperties,
   td:         { padding: '7px 10px', verticalAlign: 'middle' as const },
   dim:        { color: '#777', fontSize: '12px' } as React.CSSProperties,
   cod:        { background: '#f0f0f0', padding: '1px 6px', borderRadius: '3px', fontFamily: 'monospace', fontSize: '12px' } as React.CSSProperties,
-  tagExacto:  { marginLeft: '5px', fontSize: '9px', background: '#bbf7d0', color: '#166534', padding: '1px 4px', borderRadius: '6px', fontWeight: 700, textTransform: 'uppercase' as const },
+  tagExacto:   { marginLeft: '5px', fontSize: '9px', background: '#bbf7d0', color: '#166534', padding: '1px 4px', borderRadius: '6px', fontWeight: 700, textTransform: 'uppercase' as const },
+  tagHistorico:{ marginLeft: '5px', fontSize: '9px', background: '#ede9fe', color: '#6d28d9', padding: '1px 4px', borderRadius: '6px', fontWeight: 700, textTransform: 'uppercase' as const },
   tagEsp:     { marginLeft: '4px', fontSize: '11px', color: '#f57f17' } as React.CSSProperties,
 };
 

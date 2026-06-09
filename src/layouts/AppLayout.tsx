@@ -13,6 +13,7 @@ const NAV_ITEMS: NavItem[] = [
   // Solo admin
   { to: '/dashboard',     label: 'Dashboard',        icon: '🏠', roles: ['admin'] },
   { to: '/importar',      label: 'Importar Lista',   icon: '📥', roles: ['admin'] },
+  { to: '/correccion',   label: 'Corrección Precios', icon: '✏️', roles: ['admin'] },
   { to: '/historial',     label: 'Historial',        icon: '🗂', roles: ['admin'] },
   { to: '/comparativo',   label: 'Comparativo',      icon: '📊', roles: ['admin'] },
   { to: '/mayorista',     label: 'Vta. Mayorista',   icon: '📋', roles: ['admin'] },

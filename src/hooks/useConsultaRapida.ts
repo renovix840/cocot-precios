@@ -5,7 +5,6 @@ import { calcularPrecios, type ParamsCalculo } from '../lib/calculadoraMayorista
 import type { PrecioVigente, ConfiguracionComercial, PreciosCalculados } from '../types';
 
 // Parámetros por defecto cuando no hay configuración comercial en BD
-// (aplica al rol 'consulta' que no puede leer configuracion_comercial)
 const PARAMS_DEFAULT: ParamsCalculo = {
   iva_porcentaje:                0.21,
   descuento_costo_porcentaje:    0.15,
@@ -29,16 +28,34 @@ export interface ResultadoConsulta {
   precios:  PreciosCalculados;
 }
 
+// Merge vigentes + históricos:
+// - Vigentes siempre primero
+// - Si código ya está en vigentes, los históricos del mismo código van DESPUÉS (no se eliminan)
+// - Se eliminan duplicados exactos (mismo id)
+function mergearResultados(
+  vigentes: PrecioVigente[],
+  historicos: PrecioVigente[]
+): PrecioVigente[] {
+  const idsYa = new Set(vigentes.map(v => v.id));
+  // De los históricos, excluir los que ya están como vigentes (mismo id)
+  const historicosNuevos = historicos.filter(h => !idsYa.has(h.id));
+  // Marcar explícitamente los vigentes como no históricos
+  const vigentesM = vigentes.map(v => ({ ...v, es_historico: false }));
+  return [...vigentesM, ...historicosNuevos];
+}
+
 export function useConsultaRapida() {
-  const [query,           setQuery]           = useState('');
-  const [rubro,           setRubro]           = useState('');
-  const [busquedaParcial, setBusquedaParcial] = useState(false);
-  const [resultados,      setResultados]      = useState<PrecioVigente[]>([]);
-  const [seleccionado,    setSeleccionado]    = useState<ResultadoConsulta | null>(null);
-  const [configBD,        setConfigBD]        = useState<ConfiguracionComercial | null>(null);
-  const [simParams,       setSimParams]       = useState<ParamsCalculo | null>(null);
-  const [cargando,        setCargando]        = useState(false);
-  const [error,           setError]           = useState<string | null>(null);
+  const [query,             setQuery]             = useState('');
+  const [rubro,             setRubro]             = useState('');
+  const [busquedaParcial,   setBusquedaParcial]   = useState(false);
+  const [incluirNoVigentes, setIncluirNoVigentes] = useState(false);
+  const [resultados,        setResultados]        = useState<PrecioVigente[]>([]);
+  const [sinResultadoVigente, setSinResultadoVigente] = useState(false); // código existe solo en historial
+  const [seleccionado,      setSeleccionado]      = useState<ResultadoConsulta | null>(null);
+  const [configBD,          setConfigBD]          = useState<ConfiguracionComercial | null>(null);
+  const [simParams,         setSimParams]         = useState<ParamsCalculo | null>(null);
+  const [cargando,          setCargando]          = useState(false);
+  const [error,             setError]             = useState<string | null>(null);
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -58,13 +75,9 @@ export function useConsultaRapida() {
           multiplicador_local_max:       cfg.multiplicador_local_max,
         });
       } else {
-        // Sin config en BD (ej: rol consulta sin acceso) — usar defaults
         setSimParams(PARAMS_DEFAULT);
       }
-    }).catch(() => {
-      // Error de red o RLS — usar defaults igualmente
-      setSimParams(PARAMS_DEFAULT);
-    });
+    }).catch(() => { setSimParams(PARAMS_DEFAULT); });
   }, []);
 
   const resetearSimulacion = useCallback(() => {
@@ -101,7 +114,7 @@ export function useConsultaRapida() {
     setSeleccionado({ articulo, precios });
   }, []);
 
-  // Búsqueda con debounce
+  // Búsqueda con debounce — se re-ejecuta cuando cambia query, rubro, busquedaParcial o incluirNoVigentes
   useEffect(() => {
     if (timerRef.current) clearTimeout(timerRef.current);
 
@@ -109,6 +122,7 @@ export function useConsultaRapida() {
     if (!queryTrim && !rubro) {
       setResultados([]);
       setSeleccionado(null);
+      setSinResultadoVigente(false);
       return;
     }
 
@@ -116,39 +130,91 @@ export function useConsultaRapida() {
       try {
         setCargando(true);
         setError(null);
-        setSeleccionado(null);  // limpiar selección en cada nueva búsqueda
+        setSeleccionado(null);
+        setSinResultadoVigente(false);
 
+        const params = simParams ?? PARAMS_DEFAULT;
         let encontrados: PrecioVigente[] = [];
 
         if (queryTrim && esCodigo(queryTrim)) {
+          // ── BÚSQUEDA POR CÓDIGO ──────────────────────────────────
           const codigoNorm = normalizarCodigo(queryTrim);
-          const exactos = await busquedaService.buscarPorCodigoExacto(codigoNorm);
+
+          // Siempre buscar vigentes primero
+          let vigentes = await busquedaService.buscarPorCodigoExacto(codigoNorm);
 
           if (busquedaParcial) {
             const parciales = await busquedaService.buscar({
-              query: queryTrim,
-              rubro: rubro || undefined,
-              limit: 40,
+              query: queryTrim, rubro: rubro || undefined, limit: 40,
             });
-            const idsExactos = new Set(exactos.map((a) => a.id));
-            encontrados = [...exactos, ...parciales.filter((a) => !idsExactos.has(a.id))];
-          } else {
-            encontrados = exactos;
+            const idsExactos = new Set(vigentes.map(a => a.id));
+            vigentes = [...vigentes, ...parciales.filter(a => !idsExactos.has(a.id))];
           }
+
+          if (incluirNoVigentes) {
+            // Traer también históricos del mismo código
+            const historicos = await busquedaService.buscarCodigoEnHistorico(codigoNorm);
+            encontrados = mergearResultados(vigentes, historicos);
+          } else {
+            encontrados = vigentes;
+          }
+
+          // Si no hay vigentes pero existe en historial: señalizar
+          const hayVigentes = encontrados.some(r => !r.es_historico);
+          if (!hayVigentes && encontrados.length === 0) {
+            // Chequear silenciosamente si existe en historial para mostrar el aviso
+            const existeEnHistorial = await busquedaService.buscarCodigoEnHistorico(codigoNorm);
+            if (existeEnHistorial.length > 0) {
+              setSinResultadoVigente(true);
+              // Si incluirNoVigentes está off: NO mostrar resultados, solo el aviso
+              if (!incluirNoVigentes) {
+                setResultados([]);
+                setCargando(false);
+                return;
+              }
+              encontrados = existeEnHistorial;
+            }
+          }
+
         } else {
-          encontrados = await busquedaService.buscar({
-            query: queryTrim || undefined,
-            rubro: rubro     || undefined,
-            limit: 60,
-          });
+          // ── BÚSQUEDA POR DESCRIPCIÓN/RUBRO ──────────────────────
+          if (incluirNoVigentes) {
+            const todos = await busquedaService.buscarEnHistorico({
+              query: queryTrim || undefined,
+              rubro: rubro     || undefined,
+              limit: 80,
+            });
+            // Separar vigentes de históricos y mergear (vigentes primero)
+            const vigentes   = todos.filter(r => !r.es_historico);
+            const historicos = todos.filter(r =>  r.es_historico);
+            encontrados = mergearResultados(vigentes, historicos);
+          } else {
+            encontrados = await busquedaService.buscar({
+              query: queryTrim || undefined,
+              rubro: rubro     || undefined,
+              limit: 60,
+            });
+          }
         }
 
         setResultados(encontrados);
 
-        // Auto-seleccionar si hay exactamente UN resultado
-        if (encontrados.length === 1 && simParams) {
-          await calcularYSeleccionar(encontrados[0], simParams);
+        // Auto-seleccionar: exacto vigente primero, o primero disponible
+        if (encontrados.length === 1) {
+          await calcularYSeleccionar(encontrados[0], params);
+        } else if (encontrados.length > 1 && queryTrim && esCodigo(queryTrim)) {
+          const codigoNorm = normalizarCodigo(queryTrim);
+          // Preferir el vigente exacto; si no hay, el primero que sea exacto
+          const exactoVigente = encontrados.find(
+            a => a.codigo_normalizado === codigoNorm && !a.es_historico
+          );
+          const exactoCualquiera = encontrados.find(
+            a => a.codigo_normalizado === codigoNorm
+          );
+          const autoSelect = exactoVigente ?? exactoCualquiera;
+          if (autoSelect) await calcularYSeleccionar(autoSelect, params);
         }
+
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Error al buscar.');
       } finally {
@@ -157,9 +223,8 @@ export function useConsultaRapida() {
     }, DEBOUNCE_MS);
 
     return () => { if (timerRef.current) clearTimeout(timerRef.current); };
-  // calcularYSeleccionar es estable (useCallback sin deps cambiantes)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, rubro, busquedaParcial]);
+  }, [query, rubro, busquedaParcial, incluirNoVigentes]);
 
   // Selección manual desde la tabla
   const seleccionar = useCallback(async (articulo: PrecioVigente | null) => {
@@ -188,6 +253,7 @@ export function useConsultaRapida() {
     setRubro('');
     setResultados([]);
     setSeleccionado(null);
+    setSinResultadoVigente(false);
   }, []);
 
   const simModificado = !!(simParams && configBD && (
@@ -202,6 +268,8 @@ export function useConsultaRapida() {
     query, setQuery,
     rubro, setRubro,
     busquedaParcial, setBusquedaParcial,
+    incluirNoVigentes, setIncluirNoVigentes,
+    sinResultadoVigente,
     queryEsCodigo: esCodigo(query),
     resultados,
     seleccionado,

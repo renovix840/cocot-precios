@@ -172,6 +172,91 @@ export const busquedaService = {
     });
   },
 
+  /**
+   * Búsqueda exacta por código incluyendo listas históricas.
+   * Devuelve artículos de listas vigentes Y históricas, marcando cada uno.
+   * Excluye listas anuladas.
+   */
+  async buscarCodigoEnHistorico(codigo: string): Promise<import('../types').PrecioVigente[]> {
+    const { data, error } = await supabase
+      .from('articulos_precio')
+      .select(`
+        *,
+        listas_precio!inner (
+          id, nombre, tipo, proveedor, fecha_vigencia, iva_incluido, factor_iva, estado, es_vigente
+        )
+      `)
+      .eq('codigo_normalizado', codigo.trim())
+      .in('listas_precio.estado', ['vigente', 'historica'])
+      .order('listas_precio(fecha_vigencia)', { ascending: false })
+      .limit(20);
+
+    if (error) throw error;
+    if (!data || data.length === 0) return [];
+
+    return data.map((row: Record<string, unknown>) => {
+      const lista = row.listas_precio as Record<string, unknown>;
+      const esHistorico = lista.estado !== 'vigente';
+      return {
+        ...row,
+        lista_id:              lista.id,
+        lista_nombre:          lista.nombre,
+        lista_tipo:            lista.tipo,
+        proveedor:             lista.proveedor,
+        fecha_vigencia:        lista.fecha_vigencia,
+        iva_incluido:          lista.iva_incluido,
+        factor_iva:            lista.factor_iva,
+        tiene_precio_especial: false,
+        lista_estado:          lista.estado,
+        es_historico:          esHistorico,
+      } as import('../types').PrecioVigente;
+    });
+  },
+
+  /**
+   * Búsqueda por descripción/rubro incluyendo listas históricas.
+   * Usado cuando el checkbox "incluir no vigentes" está activo.
+   */
+  async buscarEnHistorico(params: {
+    query?: string; rubro?: string; limit?: number;
+  }): Promise<import('../types').PrecioVigente[]> {
+    let q = supabase
+      .from('articulos_precio')
+      .select(`
+        *,
+        listas_precio!inner (
+          id, nombre, tipo, proveedor, fecha_vigencia, iva_incluido, factor_iva, estado
+        )
+      `)
+      .in('listas_precio.estado', ['vigente', 'historica'])
+      .order('listas_precio(fecha_vigencia)', { ascending: false })
+      .limit(params.limit ?? 80);
+
+    if (params.query) q = q.ilike('descripcion', `%${params.query}%`);
+    if (params.rubro) q = q.ilike('rubro', `%${params.rubro}%`);
+
+    const { data, error } = await q;
+    if (error) throw error;
+    if (!data) return [];
+
+    return data.map((row: Record<string, unknown>) => {
+      const lista = row.listas_precio as Record<string, unknown>;
+      return {
+        ...row,
+        lista_id:              lista.id,
+        lista_nombre:          lista.nombre,
+        lista_tipo:            lista.tipo,
+        proveedor:             lista.proveedor,
+        fecha_vigencia:        lista.fecha_vigencia,
+        iva_incluido:          lista.iva_incluido,
+        factor_iva:            lista.factor_iva,
+        tiene_precio_especial: false,
+        lista_estado:          lista.estado,
+        es_historico:          lista.estado !== 'vigente',
+      } as import('../types').PrecioVigente;
+    });
+  },
+
   async getPreciosEspeciales(codigoNormalizado: string) {
     const { data, error } = await supabase.rpc(
       'get_precios_especiales_de_codigo',

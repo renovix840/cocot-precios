@@ -19,6 +19,7 @@ import { ConfiguracionPage }  from './pages/ConfiguracionPage';
 import { EstadisticasPage }   from './pages/EstadisticasPage';
 import { PendientesPage }     from './pages/PendientesPage';
 import { UsuariosPage }       from './pages/UsuariosPage';
+import { CorreccionPreciosPage } from './pages/CorreccionPreciosPage';
 
 const router = createBrowserRouter([
   // Pública
@@ -58,6 +59,7 @@ const router = createBrowserRouter([
       // SOLO ADMIN ─────────────────────────────────────────────────
       { path: 'dashboard',     element: <AdminRoute><DashboardPage /></AdminRoute> },
       { path: 'importar',      element: <AdminRoute><ImportadorPage /></AdminRoute> },
+      { path: 'correccion',    element: <AdminRoute><CorreccionPreciosPage /></AdminRoute> },
       { path: 'historial',     element: <AdminRoute><HistorialPage /></AdminRoute> },
       { path: 'comparativo',   element: <AdminRoute><ComparativoPage /></AdminRoute> },
       { path: 'mayorista',     element: <AdminRoute><VtaMayoristaPage /></AdminRoute> },
